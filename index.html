@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Aplikasi Audio ke SRT</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d0c1d;
+            color: #f0f4f8;
+        }
+
+        .container {
+            max-width: 900px;
+            margin: auto;
+            padding: 2rem;
+        }
+
+        .card {
+            background-color: #1a1a2e;
+            border-radius: 1rem;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.2), 0 4px 6px -2px rgba(0, 0, 0, 0.1);
+        }
+
+        .btn {
+            padding: 0.75rem 1.5rem;
+            font-weight: 600;
+            border-radius: 9999px;
+            transition: all 0.2s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+        }
+
+        .btn-primary {
+            background-color: #3b82f6;
+            color: #ffffff;
+        }
+
+        .btn-primary:hover {
+            background-color: #2563eb;
+        }
+
+        .btn-secondary {
+            background-color: #4b5563;
+            color: #f0f4f8;
+        }
+
+        .btn-secondary:hover {
+            background-color: #6b7280;
+        }
+
+        .btn-green {
+            background-color: #22c55e;
+            color: #ffffff;
+        }
+
+        .btn-green:hover {
+            background-color: #16a34a;
+        }
+
+        .loader {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #3b82f6;
+            border-radius: 50%;
+            width: 24px;
+            height: 24px;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen">
+
+    <div class="container p-6">
+        <div class="card p-8">
+            <h1 class="text-3xl font-bold text-center text-blue-400 mb-6">Aplikasi Transkripsi Audio</h1>
+            <p class="text-center text-gray-300 mb-8">Ubah ucapan Anda menjadi teks dan unduh sebagai file SRT atau Audio.</p>
+
+            <!-- Custom message box for notifications -->
+            <div id="message-box" class="hidden mb-4 p-4 rounded-lg text-center font-medium" role="alert"></div>
+
+            <div class="flex flex-col md:flex-row justify-center items-center space-y-4 md:space-y-0 md:space-x-4 mb-6">
+                <button id="startButton" class="btn btn-primary shadow-lg hover:shadow-xl">
+                    <span id="startText">Mulai Merekam</span>
+                    <div id="loader" class="loader hidden"></div>
+                </button>
+                <button id="stopButton" class="btn btn-secondary shadow-lg hover:shadow-xl" disabled>Berhenti</button>
+                <button id="downloadSrtButton" class="btn btn-secondary shadow-lg hover:shadow-xl" disabled>Unduh SRT</button>
+                <button id="downloadAudioButton" class="btn btn-secondary shadow-lg hover:shadow-xl" disabled>Unduh Audio</button>
+            </div>
+
+            <div class="space-y-4">
+                <div class="bg-gray-800 p-6 rounded-lg border border-gray-700">
+                    <h2 class="text-lg font-semibold text-blue-400 mb-2">Teks Transkripsi</h2>
+                    <div id="transcript" class="text-gray-200 leading-relaxed min-h-[100px] border border-dashed border-gray-600 p-4 rounded-md overflow-y-auto"></div>
+                </div>
+                <div class="bg-gray-800 p-6 rounded-lg border border-gray-700">
+                    <h2 class="text-lg font-semibold text-blue-400 mb-2">Pratinjau SRT</h2>
+                    <pre id="srt-preview" class="text-gray-200 leading-relaxed bg-gray-900 p-4 rounded-md border border-gray-600 whitespace-pre-wrap min-h-[100px]"></pre>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const startButton = document.getElementById('startButton');
+            const stopButton = document.getElementById('stopButton');
+            const downloadSrtButton = document.getElementById('downloadSrtButton');
+            const downloadAudioButton = document.getElementById('downloadAudioButton');
+            const transcriptDiv = document.getElementById('transcript');
+            const srtPreview = document.getElementById('srt-preview');
+            const startTextSpan = document.getElementById('startText');
+            const loaderDiv = document.getElementById('loader');
+            const messageBox = document.getElementById('message-box');
+
+            let recognition = null;
+            let mediaRecorder = null;
+            let audioChunks = [];
+            let finalTranscript = '';
+            let srtData = [];
+            let segmentIndex = 1;
+            let recordingStartTime = 0;
+            let currentSegmentStartTime = 0;
+
+            // Menampilkan kotak pesan kustom
+            function showMessage(message, type = 'info') {
+                messageBox.classList.remove('hidden', 'bg-red-200', 'bg-green-200', 'bg-blue-200', 'text-red-800', 'text-green-800', 'text-blue-800');
+                messageBox.textContent = message;
+
+                if (type === 'error') {
+                    messageBox.classList.add('bg-red-200', 'text-red-800');
+                } else if (type === 'success') {
+                    messageBox.classList.add('bg-green-200', 'text-green-800');
+                } else {
+                    messageBox.classList.add('bg-blue-200', 'text-blue-800');
+                }
+                messageBox.classList.remove('hidden');
+            }
+
+            // Fungsi utilitas untuk memformat milidetik menjadi HH:MM:SS,mmm
+            function formatTime(ms) {
+                const date = new Date(ms);
+                const hours = String(date.getUTCHours()).padStart(2, '0');
+                const minutes = String(date.getUTCMinutes()).padStart(2, '0');
+                const seconds = String(date.getUTCSeconds()).padStart(2, '0');
+                const milliseconds = String(date.getUTCMilliseconds()).padStart(3, '0');
+                return `${hours}:${minutes}:${seconds},${milliseconds}`;
+            }
+
+            // Merender data SRT ke area pratinjau
+            function renderSrt() {
+                const srtContent = srtData.map(segment => {
+                    const start = formatTime(segment.startTime);
+                    const end = formatTime(segment.endTime);
+                    return `${segment.index}\n${start} --> ${end}\n${segment.text}\n`;
+                }).join('\n');
+                srtPreview.textContent = srtContent;
+            }
+
+            // Start both Speech Recognition and Audio Recording
+            startButton.addEventListener('click', async () => {
+                // Check for Web Speech API support
+                if (!('webkitSpeechRecognition' in window)) {
+                    showMessage('Web Speech API tidak didukung di browser ini. Mohon gunakan Chrome terbaru.', 'error');
+                    return;
+                }
+                
+                // Disable start button and enable stop button
+                startButton.disabled = true;
+                stopButton.disabled = false;
+                downloadSrtButton.disabled = true;
+                downloadAudioButton.disabled = true;
+                startTextSpan.textContent = '';
+                loaderDiv.classList.remove('hidden');
+                showMessage('Mempersiapkan perekaman...');
+                
+                try {
+                    // Request microphone access for both APIs
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+
+                    // Setup MediaRecorder for audio file
+                    mediaRecorder = new MediaRecorder(stream);
+                    audioChunks = [];
+                    mediaRecorder.ondataavailable = (event) => {
+                        audioChunks.push(event.data);
+                    };
+
+                    mediaRecorder.onstop = () => {
+                        const audioBlob = new Blob(audioChunks, { type: 'audio/wav' });
+                        const audioUrl = URL.createObjectURL(audioBlob);
+                        const audioLink = document.createElement('a');
+                        audioLink.href = audioUrl;
+                        audioLink.download = 'rekaman.wav';
+                        audioLink.style.display = 'none';
+                        document.body.appendChild(audioLink);
+                        audioLink.click();
+                        document.body.removeChild(audioLink);
+                        stream.getTracks().forEach(track => track.stop());
+                    };
+                    mediaRecorder.start();
+
+                    // Setup Speech Recognition for SRT
+                    recognition = new webkitSpeechRecognition();
+                    recognition.continuous = true;
+                    recognition.interimResults = true;
+                    recognition.lang = 'id-ID';
+
+                    recognition.onstart = () => {
+                        startTextSpan.textContent = 'Merekam...';
+                        loaderDiv.classList.add('hidden');
+                        showMessage('Merekam dimulai. Silakan bicara.');
+                        finalTranscript = '';
+                        srtData = [];
+                        segmentIndex = 1;
+                        recordingStartTime = Date.now();
+                        currentSegmentStartTime = recordingStartTime;
+                    };
+
+                    recognition.onerror = (event) => {
+                        console.error(event.error);
+                        if (event.error === 'not-allowed') {
+                            showMessage('Akses mikrofon ditolak. Mohon izinkan penggunaan mikrofon di pengaturan browser Anda dan coba lagi.', 'error');
+                        } else {
+                            showMessage('Terjadi kesalahan dalam pengenalan suara: ' + event.error, 'error');
+                        }
+                        // Stop both if one fails
+                        if (mediaRecorder && mediaRecorder.state === 'recording') {
+                             mediaRecorder.stop();
+                        }
+                        startButton.disabled = false;
+                        stopButton.disabled = true;
+                        startTextSpan.textContent = 'Mulai Merekam';
+                        loaderDiv.classList.add('hidden');
+                    };
+
+                    recognition.onend = () => {
+                        startButton.disabled = false;
+                        stopButton.disabled = true;
+                        downloadSrtButton.disabled = false;
+                        downloadAudioButton.disabled = false;
+                        startTextSpan.textContent = 'Mulai Merekam';
+                        loaderDiv.classList.add('hidden');
+                        showMessage('Perekaman selesai. Anda bisa mengunduh file SRT dan Audio.', 'success');
+                    };
+
+                    recognition.onresult = (event) => {
+                        let interimTranscript = '';
+                        let finalSegmentText = '';
+
+                        for (let i = event.resultIndex; i < event.results.length; ++i) {
+                            if (event.results[i].isFinal) {
+                                finalSegmentText = event.results[i][0].transcript;
+                                
+                                finalTranscript += finalSegmentText + ' ';
+
+                                const now = Date.now();
+                                const lastSegment = srtData.length > 0 ? srtData[srtData.length - 1] : null;
+
+                                const hasPunctuation = /[.!?]$/.test(finalSegmentText.trim());
+                                const segmentDuration = now - currentSegmentStartTime;
+
+                                if (!lastSegment || hasPunctuation || segmentDuration > 6000) {
+                                    const newStartMs = lastSegment ? lastSegment.endTime + 50 : 0;
+                                    srtData.push({
+                                        index: segmentIndex++,
+                                        startTime: newStartMs,
+                                        endTime: now - recordingStartTime,
+                                        text: finalSegmentText.trim()
+                                    });
+                                    currentSegmentStartTime = now;
+                                } else {
+                                    lastSegment.text += ' ' + finalSegmentText.trim();
+                                    lastSegment.endTime = now - recordingStartTime;
+                                }
+                            } else {
+                                interimTranscript += event.results[i][0].transcript;
+                            }
+                        }
+
+                        transcriptDiv.textContent = finalTranscript + interimTranscript;
+                        renderSrt();
+                    };
+                    recognition.start();
+
+                } catch (err) {
+                    console.error('Error accessing microphone:', err);
+                    showMessage('Akses mikrofon ditolak. Mohon izinkan penggunaan mikrofon di pengaturan browser Anda.', 'error');
+                    startButton.disabled = false;
+                    stopButton.disabled = true;
+                    startTextSpan.textContent = 'Mulai Merekam';
+                    loaderDiv.classList.add('hidden');
+                }
+            });
+
+            // Stop both ongoing recordings
+            stopButton.addEventListener('click', () => {
+                if (recognition) {
+                    recognition.stop();
+                }
+                if (mediaRecorder && mediaRecorder.state === 'recording') {
+                    mediaRecorder.stop();
+                }
+            });
+
+            // Download SRT
+            downloadSrtButton.addEventListener('click', () => {
+                const srtContent = srtPreview.textContent;
+                if (srtContent.trim() === '') {
+                    showMessage('Tidak ada konten untuk diunduh. Silakan rekam audio terlebih dahulu.', 'error');
+                    return;
+                }
+                const blob = new Blob([srtContent], { type: 'text/plain' });
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = 'transkripsi.srt';
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+            });
+        });
+    </script>
+</body>
+</html>
